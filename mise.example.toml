@@ -1,0 +1,15 @@
+[bootstrap.packages."macos-app:menu-bar-shelf"]
+version = "0.1.0"
+url = "https://github.com/Mkamono/menu-bar-shelf/releases/download/v{{version}}/MenuBarShelf-{{version}}-arm64.zip"
+sha256 = "c47df5904d174aade3821e041aa2a394188d0875614ad36d0493614ea14e8aa0"
+artifact = "Menu Bar Shelf.app"
+os = "macos/arm64"
+
+# Optional: launch Menu Bar Shelf automatically at login.
+[bootstrap.macos.launchd.agents.menu-bar-shelf]
+program = "/Applications/Menu Bar Shelf.app/Contents/MacOS/MenuBarShelf"
+run_at_load = true
+
+[dotfiles."~/.config/menu-bar-shelf/config.json"]
+mode = "track"
+variants = [{ profile = "private" }]
