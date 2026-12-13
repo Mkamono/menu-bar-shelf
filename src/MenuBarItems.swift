@@ -6,38 +6,15 @@ struct MenuBarSnapshot: Sendable {
     var hidden: [MenuBarItem] = []
     var overflow: MenuBarItem?
 
-    // A disabled status item can still have a frame in MenuBarAgent.
-    func shelfItems(applied: Set<String>) -> [MenuBarItem] {
+    // MenuBarAgent may retain stale frames underneath the spacer. Only
+    // include them while the native overflow control is actually present.
+    func shelfItems(boundary: CGFloat?) -> [MenuBarItem] {
         var result = hidden
-        for item in visible where applied.contains(item.owner ?? "") {
-            if !result.contains(where: { $0.ownerPID == item.ownerPID && $0.identity.matches(item) }) {
-                result.append(item)
-            }
+        if let boundary, overflow != nil {
+            result += visible.filter { !$0.isSystemItem && $0.frame.midX < boundary }
         }
-        return result
-    }
-}
-
-struct MenuBarItemIdentity: Codable, Hashable {
-    let name: String
-    let identifier: String?
-
-    static func loadApplied(from defaults: UserDefaults = .standard) -> [String: [Self]] {
-        let items = defaults.data(forKey: "SeparateBarItems")
-            .flatMap { try? JSONDecoder().decode([String: [Self]].self, from: $0) } ?? [:]
-        guard let legacy = defaults.dictionary(forKey: "AppsInSeparateBar") else { return items }
-        var migrated = [String: [Self]]()
-        for id in legacy.keys where ShelfSettings.valid(id) { migrated[id] = items[id] ?? [] }
-        if let data = try? JSONEncoder().encode(migrated) {
-            defaults.set(data, forKey: "SeparateBarItems")
-            defaults.removeObject(forKey: "AppsInSeparateBar")
-        }
-        return migrated
-    }
-
-    func matches(_ item: MenuBarItem) -> Bool {
-        if let identifier, identifier == item.identifier { return true }
-        return name == item.name
+        var seen = Set<String>()
+        return result.filter { seen.insert($0.key).inserted }
     }
 }
 
@@ -54,7 +31,6 @@ struct MenuBarItem: @unchecked Sendable {
     let actions: [String]
 
     var key: String { "\(ownerPID):\(identifier ?? name)" }
-    var identity: MenuBarItemIdentity { MenuBarItemIdentity(name: name, identifier: identifier) }
     var isOverflow: Bool {
         guard owner == "com.apple.MenuBarAgent" else { return false }
         let text = "\(identifier ?? "") \(name)".lowercased()
@@ -63,7 +39,7 @@ struct MenuBarItem: @unchecked Sendable {
             text.contains("表示されていないメニュー") || ["‹‹", "«", "»"].contains(name)
     }
 
-    static func snapshot(in region: CGRect, excluding pid: pid_t) -> MenuBarSnapshot {
+    static func snapshot(in region: CGRect, excluding pid: pid_t, display: CGRect, includeExtras: Bool = true) -> MenuBarSnapshot {
         guard AXIsProcessTrusted() else { return MenuBarSnapshot() }
         let discovered = agentItems()
         let onDisplay = discovered.filter { !$0.frame.isNull && region.intersects($0.frame) }
@@ -79,6 +55,17 @@ struct MenuBarItem: @unchecked Sendable {
             snapshot.visible.append(item)
         }
 
+        snapshot.visible.sort { $0.frame.minX < $1.frame.minX }
+        guard includeExtras, overflow != nil else { return snapshot }
+
+        // A folded item can keep a frame to the left of the notch. Restrict
+        // this fallback to the same display's status strip.
+        let strip = CGRect(x: display.minX, y: region.minY, width: display.width, height: region.height)
+        for item in discovered where item.ownerPID != pid && !item.isSystemItem && !item.isDivider
+            && !item.frame.isNull && strip.intersects(item.frame) && !region.intersects(item.frame) {
+            hiddenByKey[item.key] = item
+        }
+
         // The app's own extras menu can still expose an item that isn't on this bar.
         let visibleElsewhere = Set(discovered.filter { !$0.explicitlyHidden && !$0.frame.isNull }.map(\.key))
         for item in appItems(excluding: pid) where !item.isDivider && !item.isSystemItem {
@@ -89,7 +76,6 @@ struct MenuBarItem: @unchecked Sendable {
         }
         let visibleKeys = Set(snapshot.visible.map(\.key))
         let visibleOwners = Set(snapshot.visible.compactMap(\.owner))
-        snapshot.visible.sort { $0.frame.minX < $1.frame.minX }
         snapshot.hidden = hiddenByKey.values.filter { item in
             guard !visibleKeys.contains(item.key) else { return false }
             // The host and owner may label the same item differently. When an app
@@ -100,50 +86,20 @@ struct MenuBarItem: @unchecked Sendable {
         return snapshot
     }
 
-    static func triggerFrames(for pid: pid_t) -> [CGRect] {
-        guard AXIsProcessTrusted() else { return [] }
-        let items = agentItems()
-        let triggers = items.filter { $0.ownerPID == pid && !$0.frame.isNull }
-        let overflow = items.filter { $0.isOverflow && !$0.frame.isNull }
-        let visible = triggers.filter { item in
-            !item.explicitlyHidden && !overflow.contains { $0.frame.insetBy(dx: 2, dy: 2).intersects(item.frame) }
-        }
-        // When macOS folds away our trigger, the real overflow button remains
-        // an available hover target. Ignore the folded item's stale frame.
-        return visible.isEmpty ? overflow.map(\.frame) : visible.map(\.frame)
-    }
-
-    static func overflowItem(matching item: MenuBarItem, originalRegion: CGRect) -> MenuBarItem? {
-        agentItems().first { candidate in
-            !candidate.isOverflow && !candidate.frame.isNull &&
-            !originalRegion.intersects(candidate.frame) &&
-            (candidate.key == item.key || candidate.ownerPID == item.ownerPID && candidate.name == item.name)
-        }
-    }
-
-    static func items(for bundleID: String) -> [MenuBarItem] {
-        let agent = agentItems().filter { $0.owner == bundleID && !$0.isDivider }
-        guard let owner = NSRunningApplication.runningApplications(withBundleIdentifier: bundleID).first else { return agent }
-        return extras(for: owner) + agent
-    }
-
-    static func placeholder(for app: MenuBarApp, identity: MenuBarItemIdentity) -> MenuBarItem? {
-        guard let running = NSRunningApplication.runningApplications(withBundleIdentifier: app.id).first else { return nil }
-        return MenuBarItem(element: AXUIElementCreateApplication(running.processIdentifier), frame: .null,
-                           name: identity.name, owner: app.id, ownerPID: running.processIdentifier,
-                           identifier: identity.identifier, explicitlyHidden: true, actions: [])
+    static func stopAfter(_ result: AXError) -> Bool {
+        result == .success || result == .cannotComplete
     }
 
     func openMenu() -> AXError {
         var result = AXError.actionUnsupported
         for action in actions {
             result = AXUIElementPerformAction(element, action as CFString)
-            if result == .success { return result }
+            if Self.stopAfter(result) { return result }
         }
         return result
     }
 
-    private var isSystemItem: Bool {
+    fileprivate var isSystemItem: Bool {
         owner?.hasPrefix("com.apple.") ?? true
     }
 

@@ -9,7 +9,3 @@ os = "macos/arm64"
 [bootstrap.macos.launchd.agents.menu-bar-shelf]
 program = "/Applications/Menu Bar Shelf.app/Contents/MacOS/MenuBarShelf"
 run_at_load = true
-
-[dotfiles."~/.config/menu-bar-shelf/config.json"]
-mode = "track"
-variants = [{ profile = "private" }]

@@ -1,52 +1,61 @@
-import Foundation
-
-let dir = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
-let url = dir.appendingPathComponent("config.json")
-defer { try? FileManager.default.removeItem(at: dir) }
-let ids: Set<String> = ["org.example.beta", "org.example.alpha"]
-try ShelfSettings.save(ids, to: url)
-let original = try Data(contentsOf: url)
-let restored = try ShelfSettings.load(from: url)
-precondition(restored == ids)
-let decoded = try JSONDecoder().decode(ShelfSettings.self, from: original)
-precondition(decoded.separateBar == ids.sorted())
-for invalid in ["com.apple.finder", "bad id", "/tmp/file", ""] {
-    do {
-        try ShelfSettings.save([invalid], to: url)
-        fatalError("invalid identifier saved")
-    } catch {}
-}
-let unchanged = try Data(contentsOf: url)
-precondition(unchanged == original)
-try Data("{}".utf8).write(to: url)
-precondition((try? ShelfSettings.load(from: url)) == nil)
-try ShelfSettings.save([], to: url)
-precondition((try? ShelfSettings.load(from: url)) == [])
-var bar = MenuBarInteraction()
-precondition(bar.pointer(onTrigger: true, inPanel: false, buttonDown: false, now: 0) == nil)
-precondition(bar.pointer(onTrigger: true, inPanel: false, buttonDown: false, now: 0.2) == .open)
-precondition(bar.click(at: 0.3) == .pin)
-precondition(bar.click(at: 0.4) == .close)
-print("Settings and interaction tests passed")
-
 import AppKit
-let suite = "ShelfTests." + UUID().uuidString
-let defaults = UserDefaults(suiteName: suite)!
-defer { defaults.removePersistentDomain(forName: suite) }
-defaults.set(["org.example.gone": "Gone", "org.example.live": "Live"], forKey: "AppsInSeparateBar")
-let identity = MenuBarItemIdentity(name: "Menu", identifier: "item")
-defaults.set(try JSONEncoder().encode(["org.example.live": [identity]]), forKey: "SeparateBarItems")
-let applied = MenuBarItemIdentity.loadApplied(from: defaults)
-precondition(applied["org.example.live"] == [identity] && applied["org.example.gone"] == [])
-precondition(MenuBarItemIdentity.loadApplied(from: defaults) == applied)
-precondition(MenuBarApp.active(applied: Set(applied.keys), running: []).isEmpty)
-let item = MenuBarItem(element: AXUIElementCreateApplication(123), frame: CGRect(x: 20, y: 0, width: 24, height: 24),
-                       name: "Menu", owner: "org.example.live", ownerPID: 123,
-                       identifier: "item", explicitlyHidden: false, actions: [])
-var snapshot = MenuBarSnapshot(visible: [item])
-precondition(snapshot.shelfItems(applied: []).isEmpty)
-precondition(snapshot.shelfItems(applied: Set(applied.keys)).map(\.identity) == [identity])
-snapshot.hidden = [item]
-precondition(snapshot.shelfItems(applied: Set(applied.keys)).count == 1)
-precondition(snapshot.shelfItems(applied: []).count == 1)
-print("Migration, inactive apps, pending visibility and overflow tests passed")
+
+func item(_ name: String, x: CGFloat, pid: pid_t = 42, system: Bool = false) -> MenuBarItem {
+    MenuBarItem(element: AXUIElementCreateApplication(pid), frame: CGRect(x: x, y: 0, width: 32, height: 38),
+                name: name, owner: system ? "com.apple.MenuBarAgent" : "org.example.Test",
+                ownerPID: pid, identifier: name, explicitlyHidden: false, actions: [])
+}
+
+let overflow = item("menu-bar-overflow-indicator", x: 970, system: true)
+precondition(overflow.isOverflow)
+let hidden = item("a", x: 952)
+let another = item("b", x: 988)
+let kept = item("c", x: 1150)
+let clock = item("clock", x: 980, system: true)
+var snapshot = MenuBarSnapshot(visible: [hidden, another, clock, kept], hidden: [hidden], overflow: overflow)
+precondition(snapshot.shelfItems(boundary: 1100).map(\.name) == ["a", "b"])
+precondition(snapshot.shelfItems(boundary: nil).map(\.name) == ["a"])
+snapshot.overflow = nil
+precondition(snapshot.shelfItems(boundary: 1100).map(\.name) == ["a"])
+snapshot = MenuBarSnapshot()
+precondition(snapshot.shelfItems(boundary: 1100).isEmpty)
+precondition(MenuBarItem.stopAfter(.success))
+precondition(MenuBarItem.stopAfter(.cannotComplete))
+precondition(!MenuBarItem.stopAfter(.actionUnsupported))
+print("Live entries, stale positions, overflow, duplicates and AX replies passed")
+
+precondition(ShelfLayout.length(rightEdge: 1093, leftLimit: 959, padding: 16) == 69)
+precondition(ShelfLayout.length(rightEdge: 1020, leftLimit: 959, padding: 16) == nil)
+precondition(ShelfLayout.length(rightEdge: -617, leftLimit: -751, padding: 16) == 69)
+let screen = CGRect(x: -1710, y: 0, width: 1710, height: 1074)
+for x in [-1710, -800, -20] {
+    let anchor = CGRect(x: x, y: 1074, width: 36, height: 38)
+    for width in [100, 2000] {
+        let frame = ShelfLayout.panelFrame(width: CGFloat(width), anchor: anchor, visible: screen)
+        precondition(screen.contains(frame) && frame.maxY == 1069)
+    }
+}
+print("Spacer and panel geometry passed")
+
+var bar = MenuBarInteraction()
+func move(_ time: Double, over: Bool = true, inside: Bool = false, down: Bool = false) -> MenuBarInteraction.Change? {
+    bar.pointer(onTrigger: over, inPanel: inside, buttonDown: down, now: time)
+}
+precondition(move(0, down: true) == nil)
+precondition(move(0.4) == nil)
+precondition(move(0.6) == .open)
+precondition(move(1.0, over: false, inside: true) == nil)
+precondition(move(1.1, over: false) == nil)
+precondition(move(1.7, over: false) == .close)
+precondition(move(1.8) == nil)
+precondition(move(2, over: false) == nil)
+precondition(move(2.1) == nil)
+precondition(move(2.3) == .open)
+precondition(bar.click(at: 2.4) == .pin)
+precondition(move(4, over: false) == nil)
+precondition(bar.click(at: 4.1) == .close)
+bar.handOff(at: 5)
+precondition(move(5.1, over: false) == nil)
+precondition(move(5.2) == nil)
+precondition(move(5.6) == nil)
+print("Hover, drag, pinning, dismissal and handoff passed")
