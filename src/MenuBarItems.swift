@@ -5,11 +5,35 @@ struct MenuBarSnapshot: Sendable {
     var visible: [MenuBarItem] = []
     var hidden: [MenuBarItem] = []
     var overflow: MenuBarItem?
+
+    // A disabled status item can still have a frame in MenuBarAgent.
+    func shelfItems(applied: Set<String>) -> [MenuBarItem] {
+        var result = hidden
+        for item in visible where applied.contains(item.owner ?? "") {
+            if !result.contains(where: { $0.ownerPID == item.ownerPID && $0.identity.matches(item) }) {
+                result.append(item)
+            }
+        }
+        return result
+    }
 }
 
 struct MenuBarItemIdentity: Codable, Hashable {
     let name: String
     let identifier: String?
+
+    static func loadApplied(from defaults: UserDefaults = .standard) -> [String: [Self]] {
+        let items = defaults.data(forKey: "SeparateBarItems")
+            .flatMap { try? JSONDecoder().decode([String: [Self]].self, from: $0) } ?? [:]
+        guard let legacy = defaults.dictionary(forKey: "AppsInSeparateBar") else { return items }
+        var migrated = [String: [Self]]()
+        for id in legacy.keys where ShelfSettings.valid(id) { migrated[id] = items[id] ?? [] }
+        if let data = try? JSONEncoder().encode(migrated) {
+            defaults.set(data, forKey: "SeparateBarItems")
+            defaults.removeObject(forKey: "AppsInSeparateBar")
+        }
+        return migrated
+    }
 
     func matches(_ item: MenuBarItem) -> Bool {
         if let identifier, identifier == item.identifier { return true }
@@ -101,15 +125,6 @@ struct MenuBarItem: @unchecked Sendable {
         let agent = agentItems().filter { $0.owner == bundleID && !$0.isDivider }
         guard let owner = NSRunningApplication.runningApplications(withBundleIdentifier: bundleID).first else { return agent }
         return extras(for: owner) + agent
-    }
-
-    static func isVisible(_ bundleID: String, in regions: [CGRect]) -> Bool {
-        let items = agentItems()
-        let candidates = items.filter { $0.owner == bundleID && !$0.frame.isNull }
-        return regions.contains { region in
-            let overflow = items.first { $0.isOverflow && region.intersects($0.frame) }
-            return candidates.contains { $0.isDrawn(in: region, overflow: overflow) }
-        }
     }
 
     static func placeholder(for app: MenuBarApp, identity: MenuBarItemIdentity) -> MenuBarItem? {

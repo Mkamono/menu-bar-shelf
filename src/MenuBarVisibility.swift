@@ -6,6 +6,16 @@ struct MenuBarApp: Codable {
     let id: String
     let name: String
 
+    static func active(applied: Set<String>, running: [NSRunningApplication]) -> [String: Self] {
+        var apps = [String: Self]()
+        for app in running {
+            guard let id = app.bundleIdentifier, applied.contains(id),
+                  !app.isTerminated, let name = app.localizedName else { continue }
+            apps[id] = Self(id: id, name: name)
+        }
+        return apps
+    }
+
     var displayName: String {
         id == "com.openai.codex" && name == "ChatGPT" ? "ChatGPT（Codex）" : name
     }
@@ -15,15 +25,14 @@ struct MenuBarApp: Codable {
 enum MenuBarVisibility {
     private static let log = Logger(subsystem: Bundle.main.bundleIdentifier ?? "local.macos.MenuBarShelf", category: "Visibility")
     enum Failure: LocalizedError {
-        case unavailable, switchMissing, rejected, itemStillVisible, rollbackFailed
+        case unavailable, switchMissing, rejected, rollbackFailed
 
         var errorDescription: String? {
             switch self {
             case .unavailable: return "macOSのメニューバー設定を開けませんでした。"
             case .switchMissing: return "macOSの設定にこのアプリの表示スイッチが見つかりません。"
             case .rejected: return "macOSで表示状態が切り替わりませんでした。"
-            case .itemStillVisible: return "上のメニューバーにアイコンが残ったため、別バーに移せませんでした。"
-            case .rollbackFailed: return "別バーに移せず、macOSの表示設定も元に戻せませんでした。"
+            case .rollbackFailed: return "保存に失敗し、macOSの表示設定も元に戻せませんでした。"
             }
         }
     }
@@ -53,8 +62,9 @@ enum MenuBarVisibility {
         }
         for _ in 0..<12 {
             try await Task.sleep(for: .milliseconds(120))
-            let button = visibilitySwitch(for: app) ?? element
-            if (value(button, kAXValueAttribute) as? NSNumber)?.boolValue == shown { return previous }
+            if (value(element, kAXValueAttribute) as? NSNumber)?.boolValue == shown { return previous }
+            if let button = visibilitySwitch(for: app),
+               (value(button, kAXValueAttribute) as? NSNumber)?.boolValue == shown { return previous }
         }
         throw Failure.rejected
     }

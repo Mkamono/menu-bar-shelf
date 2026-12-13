@@ -31,9 +31,9 @@ final class MenuBarShelf: NSObject, NSApplicationDelegate {
     private var lastAnchorRefresh: TimeInterval = 0
     private var settingsWindow: NSPanel?
     private var settingsStatus: NSTextField?
-    private var managedApps = UserDefaults.standard.dictionary(forKey: "AppsInSeparateBar") as? [String: String] ?? [:]
-    private var savedItems = UserDefaults.standard.data(forKey: "SeparateBarItems")
-        .flatMap { try? JSONDecoder().decode([String: [MenuBarItemIdentity]].self, from: $0) } ?? [:]
+    // Keys are locally applied permissions. An empty value means the menu
+    // wasn't exposed when we saw the app, so use its current icon and name.
+    private var savedItems = MenuBarItemIdentity.loadApplied()
     private var changing = false
     private var attempted = [String: pid_t]()
     private var lastConfig: Set<String>?
@@ -331,19 +331,12 @@ final class MenuBarShelf: NSObject, NSApplicationDelegate {
         currentRegion = region
         overflowItem = snapshot.overflow
         cacheGlyphs(for: snapshot.visible, capture: capture, region: region)
-        var hiddenItems = snapshot.hidden
-        for (id, name) in managedApps where !hiddenItems.contains(where: { $0.owner == id }) {
-            let app = MenuBarApp(id: id, name: name)
-            let live = MenuBarItem.items(for: id)
-            if !live.isEmpty { hiddenItems.append(contentsOf: live) }
-            else {
-                let identities = savedItems[id] ?? [MenuBarItemIdentity(name: name, identifier: nil)]
-                hiddenItems.append(contentsOf: identities.compactMap { MenuBarItem.placeholder(for: app, identity: $0) })
-            }
-        }
-        let visibleItems = Dictionary(grouping: snapshot.visible, by: \.owner)
-        hiddenItems.removeAll { item in
-            visibleItems[item.owner]?.contains { item.identity.matches($0) } == true
+        let active = runningManagedApps
+        var hiddenItems = snapshot.shelfItems(applied: Set(active.keys))
+        for (id, app) in active where !hiddenItems.contains(where: { $0.owner == id }) {
+            var identities = savedItems[id] ?? []
+            if identities.isEmpty { identities = [MenuBarItemIdentity(name: app.name, identifier: nil)] }
+            hiddenItems.append(contentsOf: identities.compactMap { MenuBarItem.placeholder(for: app, identity: $0) })
         }
         let liveKeys = Set((snapshot.visible + hiddenItems).map(\.key))
         glyphCache = glyphCache.filter { liveKeys.contains($0.key) }
@@ -397,7 +390,7 @@ final class MenuBarShelf: NSObject, NSApplicationDelegate {
             reportCheck("Menu action for \(item.name); hidden: true; result: \(result.rawValue)")
         }
         guard result != .success else { return }
-        if let id = item.owner, managedApps[id] != nil {
+        if let id = item.owner, savedItems[id] != nil {
             restoreForOpening(item, originalRegion: region)
         } else if let overflow, overflow.openMenu() == .success {
             DispatchQueue.main.asyncAfter(deadline: .now() + 0.35) { [weak self] in
@@ -413,10 +406,13 @@ final class MenuBarShelf: NSObject, NSApplicationDelegate {
     }
 
     private func manageableApp(for item: MenuBarItem) -> MenuBarApp? {
-        guard let id = item.owner, !id.hasPrefix("com.apple."),
-              id != Bundle.main.bundleIdentifier,
+        guard let id = item.owner, ShelfSettings.valid(id),
               let name = NSRunningApplication(processIdentifier: item.ownerPID)?.localizedName else { return nil }
         return MenuBarApp(id: id, name: name)
+    }
+
+    private var runningManagedApps: [String: MenuBarApp] {
+        MenuBarApp.active(applied: Set(savedItems.keys), running: NSWorkspace.shared.runningApplications)
     }
 
     @objc private func showSettings() {
@@ -431,7 +427,7 @@ final class MenuBarShelf: NSObject, NSApplicationDelegate {
             let capture = CGPreflightScreenCaptureAccess() ? try? await SCScreenshotManager.captureImage(in: region) : nil
             let snapshot = await scan.value
             cacheGlyphs(for: snapshot.visible, capture: capture, region: region)
-            var rows = Dictionary(uniqueKeysWithValues: managedApps.map { ($0.key, MenuBarApp(id: $0.key, name: $0.value)) })
+            var rows = runningManagedApps
             var icons: [String: NSImage] = [:]
             for item in snapshot.visible + snapshot.hidden {
                 guard let app = manageableApp(for: item) else { continue }
@@ -471,7 +467,7 @@ final class MenuBarShelf: NSObject, NSApplicationDelegate {
             rows.addSubview(title)
             let choice = NSPopUpButton(frame: NSRect(x: width - 172, y: y + 3, width: 130, height: 28), pullsDown: false)
             choice.addItems(withTitles: ["上に残す", "別バーに移す"])
-            choice.selectItem(at: managedApps[app.id] == nil ? 0 : 1)
+            choice.selectItem(at: savedItems[app.id] == nil ? 0 : 1)
             for item in choice.itemArray { item.representedObject = app }
             choice.target = self
             choice.action = #selector(visibilityChanged(_:))
@@ -484,7 +480,7 @@ final class MenuBarShelf: NSObject, NSApplicationDelegate {
         list.autohidesScrollers = true
         list.documentView = rows
         list.contentView.scroll(to: CGPoint(x: 0, y: max(0, rows.frame.height - listHeight)))
-        let status = NSTextField(wrappingLabelWithString: "上に残す項目も、メニューバーの空きが少ない場合はmacOSが折りたたみます。")
+        let status = NSTextField(wrappingLabelWithString: "起動中のアプリを表示しています。表示先の変更には対象アプリの再起動が必要な場合があります。")
         status.textColor = .secondaryLabelColor
         status.font = .systemFont(ofSize: 11)
         status.frame = NSRect(x: 18, y: 10, width: width - 36, height: 33)
@@ -502,7 +498,7 @@ final class MenuBarShelf: NSObject, NSApplicationDelegate {
         let shown = sender.indexOfSelectedItem == 0
         sender.isEnabled = false
         changeVisibility(shown, for: app) { [weak self, weak sender] in
-            sender?.selectItem(at: self?.managedApps[app.id] == nil ? 0 : 1)
+            sender?.selectItem(at: self?.savedItems[app.id] == nil ? 0 : 1)
             sender?.isEnabled = true
         }
     }
@@ -524,7 +520,7 @@ final class MenuBarShelf: NSObject, NSApplicationDelegate {
             attempted.removeAll()
             lastConfig = desired
         }
-        let changes = desired.symmetricDifference(managedApps.keys)
+        let changes = desired.symmetricDifference(savedItems.keys)
         for id in changes.sorted() {
             guard let running = NSRunningApplication.runningApplications(withBundleIdentifier: id).first,
                   let name = running.localizedName, attempted[id] != running.processIdentifier else { continue }
@@ -553,7 +549,7 @@ final class MenuBarShelf: NSObject, NSApplicationDelegate {
                 }
             }
             do {
-                if restoringApp?.id == app.id {
+                if restoringApp != nil {
                     settingsStatus?.stringValue = "開いたメニューを閉じてから、表示先を切り替えてください。"
                     return
                 }
@@ -562,62 +558,48 @@ final class MenuBarShelf: NSObject, NSApplicationDelegate {
                     _ = try ShelfSettings.load()
                 }
                 let discovered = shown ? [] : await Task.detached { MenuBarItem.items(for: app.id) }.value
-                if shown {
-                    try await MenuBarVisibility.setShown(true, for: app)
-                } else {
-                    try await hideInNativeBar(app)
+                let previous = try await MenuBarVisibility.setShown(shown, for: app)
+                if !incoming {
+                    do {
+                        var ids = Set(savedItems.keys)
+                        if FileManager.default.fileExists(atPath: ShelfSettings.url.path) {
+                            ids = try ShelfSettings.load()
+                        }
+                        if shown { ids.remove(app.id) } else { ids.insert(app.id) }
+                        try ShelfSettings.save(ids)
+                    } catch {
+                        if previous != shown {
+                            do { try await MenuBarVisibility.setShown(previous, for: app) }
+                            catch { throw MenuBarVisibility.Failure.rollbackFailed }
+                        }
+                        throw error
+                    }
                 }
-                managedApps[app.id] = shown ? nil : app.name
                 if shown {
                     savedItems[app.id] = nil
-                } else if !discovered.isEmpty {
+                } else {
                     var seen = Set<String>()
                     savedItems[app.id] = discovered.map(\.identity).filter { seen.insert($0.name).inserted }
                 }
-                UserDefaults.standard.set(managedApps, forKey: "AppsInSeparateBar")
                 UserDefaults.standard.set(try? JSONEncoder().encode(savedItems), forKey: "SeparateBarItems")
-                if !incoming {
-                    var ids = Set(managedApps.keys)
-                    if FileManager.default.fileExists(atPath: ShelfSettings.url.path) {
-                        ids = try ShelfSettings.load()
-                        if shown { ids.remove(app.id) } else { ids.insert(app.id) }
-                    }
-                    try ShelfSettings.save(ids)
-                }
-                settingsStatus?.stringValue = shown ? "\(app.displayName)をメニューバーに戻しました。" : "\(app.displayName)を別バーに移しました。"
+                let destination = shown ? "上のバー" : "別バー"
+                settingsStatus?.stringValue = "\(app.displayName)の表示先を\(destination)に設定しました。反映されない場合は対象アプリを再起動してください。"
             } catch {
                 if incoming {
                     statusItem.button?.toolTip = "同期できませんでした。右クリックで再試行できます。"
                     return
                 }
-                settingsStatus?.stringValue = error.localizedDescription
+                settingsStatus?.stringValue = app.displayName + "：" + error.localizedDescription
                 if settingsWindow?.isVisible != true { reportError(error.localizedDescription, interactive: true) }
             }
         }
     }
 
-    private func hideInNativeBar(_ app: MenuBarApp) async throws {
-        let regions = NSScreen.screens.compactMap(captureRegion(on:))
-        let previous = try await MenuBarVisibility.setShown(false, for: app)
-        for _ in 0..<8 {
-            try await Task.sleep(for: .milliseconds(150))
-            if await Task.detached(operation: { !MenuBarItem.isVisible(app.id, in: regions) }).value {
-                return
-            }
-        }
-        do {
-            if previous { try await MenuBarVisibility.setShown(true, for: app) }
-        } catch {
-            throw MenuBarVisibility.Failure.rollbackFailed
-        }
-        throw MenuBarVisibility.Failure.itemStillVisible
-    }
-
     private func restoreForOpening(_ item: MenuBarItem, originalRegion: CGRect) {
-        guard let id = item.owner, let name = managedApps[id], restoringApp == nil else { return }
+        guard let id = item.owner, let name = runningManagedApps[id]?.name, !changing, restoringApp == nil else { return }
         let app = MenuBarApp(id: id, name: name)
         let identity = item.identity
-        let allowFirst = item.actions.isEmpty && savedItems[id] == nil
+        let allowFirst = item.actions.isEmpty && savedItems[id]?.isEmpty == true
         restoringApp = app
         UserDefaults.standard.set(id, forKey: "TemporarilyShownApp")
         Task {
@@ -652,7 +634,7 @@ final class MenuBarShelf: NSObject, NSApplicationDelegate {
                 if check || checkHover { reportCheck(error.localizedDescription) }
             }
             await finishRestore()
-            reportError("\(name)のメニューを開けませんでした。", interactive: true)
+            reportError("\(name)のメニューを開けませんでした。「上に残す」に戻して対象アプリを再起動してください。", interactive: true)
         }
     }
 
@@ -699,7 +681,7 @@ final class MenuBarShelf: NSObject, NSApplicationDelegate {
 
     private func resumeInterruptedRestore() {
         guard let id = UserDefaults.standard.string(forKey: "TemporarilyShownApp"),
-              let name = managedApps[id], AXIsProcessTrusted() else { return }
+              let name = runningManagedApps[id]?.name, AXIsProcessTrusted() else { return }
         restoringApp = MenuBarApp(id: id, name: name)
         Task { await finishRestore() }
     }

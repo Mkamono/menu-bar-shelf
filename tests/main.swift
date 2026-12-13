@@ -28,3 +28,25 @@ precondition(bar.pointer(onTrigger: true, inPanel: false, buttonDown: false, now
 precondition(bar.click(at: 0.3) == .pin)
 precondition(bar.click(at: 0.4) == .close)
 print("Settings and interaction tests passed")
+
+import AppKit
+let suite = "ShelfTests." + UUID().uuidString
+let defaults = UserDefaults(suiteName: suite)!
+defer { defaults.removePersistentDomain(forName: suite) }
+defaults.set(["org.example.gone": "Gone", "org.example.live": "Live"], forKey: "AppsInSeparateBar")
+let identity = MenuBarItemIdentity(name: "Menu", identifier: "item")
+defaults.set(try JSONEncoder().encode(["org.example.live": [identity]]), forKey: "SeparateBarItems")
+let applied = MenuBarItemIdentity.loadApplied(from: defaults)
+precondition(applied["org.example.live"] == [identity] && applied["org.example.gone"] == [])
+precondition(MenuBarItemIdentity.loadApplied(from: defaults) == applied)
+precondition(MenuBarApp.active(applied: Set(applied.keys), running: []).isEmpty)
+let item = MenuBarItem(element: AXUIElementCreateApplication(123), frame: CGRect(x: 20, y: 0, width: 24, height: 24),
+                       name: "Menu", owner: "org.example.live", ownerPID: 123,
+                       identifier: "item", explicitlyHidden: false, actions: [])
+var snapshot = MenuBarSnapshot(visible: [item])
+precondition(snapshot.shelfItems(applied: []).isEmpty)
+precondition(snapshot.shelfItems(applied: Set(applied.keys)).map(\.identity) == [identity])
+snapshot.hidden = [item]
+precondition(snapshot.shelfItems(applied: Set(applied.keys)).count == 1)
+precondition(snapshot.shelfItems(applied: []).count == 1)
+print("Migration, inactive apps, pending visibility and overflow tests passed")
