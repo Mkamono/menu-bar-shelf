@@ -12,6 +12,8 @@
     <string>local.macos.MenuBarShelf.Standalone</string>
     <key>CFBundleExecutable</key>
     <string>MenuBarShelf</string>
+    <key>CFBundleIconFile</key>
+    <string>AppIcon</string>
     <key>CFBundlePackageType</key>
     <string>APPL</string>
     <key>CFBundleShortVersionString</key>
