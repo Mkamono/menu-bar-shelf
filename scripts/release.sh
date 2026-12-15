@@ -54,7 +54,7 @@ git archive "$commit" | tar -x -C "$tmp"
   shasum -a 256 "$file" > "$file.sha256"
   ditto -x -k "$file" unpacked
   codesign --verify --strict "unpacked/$app"
-  lipo -verify_arch arm64 "unpacked/$app/Contents/MacOS/MenuBarShelf"
+  lipo "unpacked/$app/Contents/MacOS/MenuBarShelf" -verify_arch arm64
   [[ $(plutil -extract CFBundleShortVersionString raw "unpacked/$app/Contents/Info.plist") == "$version" ]]
   cat "$file.sha256"
   hash=$(awk '{print $1}' "$file.sha256")
