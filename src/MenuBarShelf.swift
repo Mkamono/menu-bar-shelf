@@ -14,6 +14,8 @@ final class MenuBarShelf: NSObject, NSApplicationDelegate {
     private var waitingForDesktop = false
     private var folded = false
     private var adjusting = false
+    private let foldIcon = NSImage(systemSymbolName: "chevron.left", accessibilityDescription: "折りたたむ")
+    private let highlightedFoldIcon = NSImage(systemSymbolName: "chevron.left.circle.fill", accessibilityDescription: "折りたたむ")
     private var generation = 0
     private var interaction = MenuBarInteraction()
     private var outside: Any?
@@ -53,8 +55,6 @@ final class MenuBarShelf: NSObject, NSApplicationDelegate {
         trigger.button?.sendAction(on: [.leftMouseUp, .rightMouseUp])
         divider.button?.target = self
         divider.button?.action = #selector(toggle)
-        divider.button?.toolTip = "⌘ドラッグでこの線の左に項目を置き、線をクリックして折りたたむ"
-        divider.button?.setAccessibilityLabel("別バーの境界")
         updateButtons()
 
         let timer = Timer.scheduledTimer(withTimeInterval: 0.1, repeats: true) { [weak self] _ in
@@ -78,10 +78,12 @@ final class MenuBarShelf: NSObject, NSApplicationDelegate {
     }
 
     private func updateButtons() {
-        divider.button?.title = folded ? "" : "│"
+        divider.button?.image = folded ? nil : foldIcon
+        divider.button?.toolTip = folded ? nil : "左側のアイコンを折りたたむ"
+        divider.button?.setAccessibilityLabel(folded ? "別バーの境界" : "左側のアイコンを折りたたむ")
         trigger.button?.image = NSImage(systemSymbolName: folded ? "rectangle.stack.fill" : "rectangle.stack",
                                         accessibilityDescription: "Menu Bar Shelf")
-        trigger.button?.toolTip = folded ? "別バーを開く ・ 右クリックで展開" : "Menu Bar Shelf ・ 右クリックで並べ替えと設定"
+        trigger.button?.toolTip = folded ? "クリックで別バーを開閉 ・ 右クリックで展開して並べ替え" : "「‹」で折りたたむ ・ 右クリックで設定"
     }
 
     @objc private func press() {
@@ -92,9 +94,9 @@ final class MenuBarShelf: NSObject, NSApplicationDelegate {
             func add(_ title: String, _ action: Selector) {
                 menu.addItem(withTitle: title, action: action, keyEquivalent: "").target = self
             }
-            add(folded ? "展開して並べ替える" : "境界の左側を折りたたむ", #selector(toggle))
+            add(folded ? "展開して並べ替える" : "左側のアイコンを折りたたむ", #selector(toggle))
             menu.addItem(.separator())
-            menu.addItem(withTitle: "⌘ドラッグで「│」の左に移動", action: nil, keyEquivalent: "")
+            menu.addItem(withTitle: "⌘ドラッグで「‹」の左に移動", action: nil, keyEquivalent: "")
             add("メニューバー設定を開く…", #selector(menuBarSettings))
             if !AXIsProcessTrusted() { add("アクセシビリティを許可…", #selector(accessibility)) }
             if !CGPreflightScreenCaptureAccess() { add("画面収録を許可…", #selector(capture)) }
@@ -143,6 +145,11 @@ final class MenuBarShelf: NSObject, NSApplicationDelegate {
         }
         layoutChangedAt = nil
         let point = NSEvent.mouseLocation
+        if !folded, let button = divider.button, let window = button.window {
+            let hovered = !down && window.occlusionState.contains(.visible) && window.frame.contains(point)
+            let icon = hovered ? highlightedFoldIcon : foldIcon
+            if button.image !== icon { button.image = icon }
+        }
         let over = win.occlusionState.contains(.visible) && win.frame.insetBy(dx: 0, dy: -6).contains(point)
         switch interaction.pointer(onTrigger: over, inPanel: panel.contains(point), buttonDown: down, now: now) {
         case .open: show()
@@ -253,7 +260,7 @@ final class MenuBarShelf: NSObject, NSApplicationDelegate {
         guard let win = divider.button?.window, let screen = win.screen,
               let anchor = trigger.button?.window, win.occlusionState.contains(.visible),
               win.frame.maxX <= anchor.frame.minX + 1 else {
-            hint("⌘ドラッグで「│」を Shelf ボタンのすぐ左に置いてください")
+            hint("⌘ドラッグで「‹」を Shelf ボタンのすぐ左に置いてください")
             return
         }
         // The placement marker may still be visible after the user moved it.
@@ -266,7 +273,7 @@ final class MenuBarShelf: NSObject, NSApplicationDelegate {
         let padding = win.frame.width - divider.length
         guard var search = FoldSearch(rightEdge: win.frame.maxX, screen: screen.frame, padding: padding,
                                       notchEdge: screen.auxiliaryTopRightArea?.minX) else {
-            hint("空きが足りません。⌘ドラッグで境界と Shelf を右に移動してください")
+            hint("空きが足りません。⌘ドラッグで「‹」と Shelf を右に移動してください")
             return
         }
         let g = generation
@@ -294,7 +301,7 @@ final class MenuBarShelf: NSObject, NSApplicationDelegate {
                 spacer.length = NSStatusItem.squareLength
                 spacer.button?.title = "＋"
                 spacer.isVisible = true
-                hint("⌘ドラッグで「＋」を「│」のすぐ右に置き、もう一度折りたたんでください")
+                hint("⌘ドラッグで「＋」を「‹」のすぐ右に置き、もう一度折りたたんでください")
                 return
             }
             // A displaced spacer can keep its old origin even after disappearing.
@@ -320,7 +327,7 @@ final class MenuBarShelf: NSObject, NSApplicationDelegate {
             guard search.advance(visible: visible, remaining: remaining) else { break }
         }
         expand()
-        hint("折りたためませんでした。⌘ドラッグで「│」の左に項目を置いてください")
+        hint("折りたためませんでした。⌘ドラッグで「‹」の左に項目を置いてください")
     }
 
     private func hint(_ message: String) {
@@ -349,7 +356,7 @@ final class MenuBarShelf: NSObject, NSApplicationDelegate {
             }
             if items.isEmpty && interaction.mode == .hover { dismiss(); return }
             let message = AXIsProcessTrusted()
-                ? "⌘ドラッグで「│」の左に移動し、線をクリック"
+                ? "⌘ドラッグで「‹」の左に移動し、「‹」をクリック"
                 : "右クリックでアクセシビリティを許可してください"
             panel.show(items, images: cache, message: message, anchor: win.frame, screen: screen) { [weak self] item in
                 self?.open(item)

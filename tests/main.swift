@@ -109,3 +109,8 @@ for length in [limit + 1, 983, 1015, 1420] {
     precondition(split.divider + extra + 16 == length)
 }
 print("Single and split spacers passed")
+
+// A fold must leave more room than the expanded chevron already occupies.
+let minimumEdge = ShelfLayout.expanded + 16 + 49
+precondition(ShelfLayout.length(rightEdge: minimumEdge, leftLimit: 0, padding: 16) == nil)
+precondition(ShelfLayout.length(rightEdge: minimumEdge + 1, leftLimit: 0, padding: 16) == ShelfLayout.expanded + 1)

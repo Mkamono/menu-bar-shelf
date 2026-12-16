@@ -1,7 +1,7 @@
 import CoreGraphics
 
 enum ShelfLayout {
-    static let expanded: CGFloat = 6
+    static let expanded: CGFloat = 22
 
     // Leave room for MenuBarAgent's overflow indicator and the notch margin.
     // A spacer wider than the available region gets folded away itself.
