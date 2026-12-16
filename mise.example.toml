@@ -1,7 +1,7 @@
 [bootstrap.packages."macos-app:menu-bar-shelf"]
-version = "0.3.1"
+version = "0.3.2"
 url = "https://github.com/Mkamono/menu-bar-shelf/releases/download/v{{version}}/MenuBarShelf-{{version}}-arm64.zip"
-sha256 = "16a7e82b5664988e856439e1dd24e917709c47878166e243ea0b2c34aae7048e"
+sha256 = "4c66131396a381cff89ae76abd8a1fe0d2da1f5de6339eb7d1ac006488f88d9b"
 artifact = "Menu Bar Shelf.app"
 os = "macos/arm64"
 
