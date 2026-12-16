@@ -30,7 +30,21 @@ struct MenuBarItem: @unchecked Sendable {
     let explicitlyHidden: Bool
     let actions: [String]
 
-    var key: String { "\(ownerPID):\(identifier ?? name)" }
+    private var baseKey: String { "\(ownerPID):\(identifier.flatMap { $0.isEmpty ? nil : $0 } ?? name)" }
+    private(set) var occurrence = 0
+    var key: String { "\(baseKey)#\(occurrence)" }
+
+    // Number siblings before filtering by display or visibility. Reuse the
+    // same numbering for the host and the owning application's AX tree.
+    static func numbered(_ items: [Self]) -> [Self] {
+        var counts = [String: Int]()
+        return items.map { item in
+            var copy = item
+            copy.occurrence = counts[item.baseKey, default: 0]
+            counts[item.baseKey, default: 0] += 1
+            return copy
+        }
+    }
     var isOverflow: Bool {
         guard owner == "com.apple.MenuBarAgent" else { return false }
         let text = "\(identifier ?? "") \(name)".lowercased()
@@ -161,7 +175,7 @@ struct MenuBarItem: @unchecked Sendable {
             for child in children { visit(child, depth: depth + 1, container: next) }
         }
         for root in roots { visit(root, depth: 0, container: nil) }
-        return items
+        return numbered(items)
     }
 
     private static func item(_ element: AXUIElement, container: CGRect?) -> Self? {

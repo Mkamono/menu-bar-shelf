@@ -59,3 +59,8 @@ precondition(move(5.1, over: false) == nil)
 precondition(move(5.2) == nil)
 precondition(move(5.6) == nil)
 print("Hover, drag, pinning, dismissal and handoff passed")
+
+let twins = MenuBarItem.numbered([item("same", x: 920), item("same", x: 952)])
+precondition(twins[0].key != twins[1].key)
+let both = MenuBarSnapshot(visible:twins, hidden:[twins[0]], overflow:overflow)
+precondition(both.shelfItems(boundary:1100).count == 2)

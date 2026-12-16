@@ -157,13 +157,16 @@ final class MenuBarShelf: NSObject, NSApplicationDelegate {
     }
 
     @objc private func screenChanged() {
-        let restore = folded
+        let restore = UserDefaults.standard.bool(forKey: "ShelfFolded")
         expand()
         let g = generation
         if restore {
             Task {
                 try? await Task.sleep(for: .milliseconds(800))
-                if generation == g { await fold() }
+                while generation == g && adjusting {
+                    try? await Task.sleep(for: .milliseconds(100))
+                }
+                if generation == g && UserDefaults.standard.bool(forKey: "ShelfFolded") { await fold() }
             }
         }
     }
