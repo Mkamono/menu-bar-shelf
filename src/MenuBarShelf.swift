@@ -186,14 +186,14 @@ final class MenuBarShelf: NSObject, NSApplicationDelegate {
         return CGDisplayBounds(id ?? CGMainDisplayID())
     }
 
-    private func scan(_ screen: NSScreen, saveIcons: Bool = false) async -> MenuBarSnapshot {
+    private func scan(_ screen: NSScreen, saveIcons: Bool = false, includeExtras: Bool = true) async -> MenuBarSnapshot {
         let bounds = display(screen)
         let width = screen.auxiliaryTopRightArea?.width ?? bounds.width
         let height = min(48, max(NSStatusBar.system.thickness, screen.frame.maxY - screen.visibleFrame.maxY))
         let area = CGRect(x: bounds.maxX - width, y: bounds.minY, width: width, height: height)
         let pid = ProcessInfo.processInfo.processIdentifier
         let task = Task.detached {
-            MenuBarItem.snapshot(in: area, excluding: pid, display: bounds, includeExtras: !saveIcons)
+            MenuBarItem.snapshot(in: area, excluding: pid, display: bounds, includeExtras: includeExtras && !saveIcons)
         }
         let capture = saveIcons && CGPreflightScreenCaptureAccess()
             ? try? await SCScreenshotManager.captureImage(in: area) : nil
@@ -230,9 +230,13 @@ final class MenuBarShelf: NSObject, NSApplicationDelegate {
             hint("⌘ドラッグで「│」を Shelf ボタンのすぐ左に置いてください")
             return
         }
-        let left = screen.auxiliaryTopRightArea?.minX ?? screen.frame.midX
-        guard let length = ShelfLayout.length(rightEdge: win.frame.maxX, leftLimit: left,
-                                             padding: win.frame.width - divider.length) else {
+        let padding = win.frame.width - divider.length
+        let notch = screen.auxiliaryTopRightArea
+        var search = FoldSearch(rightEdge: win.frame.maxX, screen: screen.frame, padding: padding)
+        let initial = notch.map {
+            ShelfLayout.length(rightEdge: win.frame.maxX, leftLimit: $0.minX, padding: padding)
+        } ?? search?.length
+        guard let length = initial else {
             hint("空きが足りません。⌘ドラッグで境界と Shelf を右に移動してください")
             return
         }
@@ -242,24 +246,36 @@ final class MenuBarShelf: NSObject, NSApplicationDelegate {
         for (index, item) in before.visible.enumerated() { order[item.key] = index }
         folded = true
         updateButtons()
-        divider.length = length
-        try? await Task.sleep(for: .milliseconds(650))
-        guard generation == g else { return }
-        if !win.occlusionState.contains(.visible) {
-            divider.length = max(ShelfLayout.expanded, length - 5)
-            try? await Task.sleep(for: .milliseconds(450))
+        var candidate = length
+        for attempt in 0..<16 {
+            divider.length = candidate
+            try? await Task.sleep(for: .milliseconds(attempt == 0 ? 650 : 250))
+            guard generation == g else { return }
+            let visible = win.occlusionState.contains(.visible) && anchor.occlusionState.contains(.visible)
+            if visible {
+                let snapshot = await scan(screen, includeExtras: false)
+                guard generation == g else { return }
+                let edge = display(screen).minX + win.frame.minX - screen.frame.minX
+                if let overflow = snapshot.overflow,
+                   notch != nil || !snapshot.visible.contains(where: {
+                       $0.frame.midX > overflow.frame.maxX && $0.frame.midX < edge
+                   }) {
+                    lastEdge = win.frame.maxX
+                    UserDefaults.standard.set(true, forKey: "ShelfFolded")
+                    return
+                }
+            }
+            if notch != nil {
+                guard !visible && attempt == 0 else { break }
+                candidate = max(ShelfLayout.expanded, length - 5)
+            } else {
+                guard var next = search, next.advance(visible: visible) else { break }
+                search = next
+                candidate = next.length
+            }
         }
-        guard generation == g else { return }
-        let snapshot = await scan(screen)
-        guard generation == g else { return }
-        guard win.occlusionState.contains(.visible), anchor.occlusionState.contains(.visible),
-              snapshot.overflow != nil else {
-            expand()
-            hint("折りたためませんでした。⌘ドラッグで「│」の左に項目を置いてください")
-            return
-        }
-        lastEdge = win.frame.maxX
-        UserDefaults.standard.set(true, forKey: "ShelfFolded")
+        expand()
+        hint("折りたためませんでした。⌘ドラッグで「│」の左に項目を置いてください")
     }
 
     private func hint(_ message: String) {

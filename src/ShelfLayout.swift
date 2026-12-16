@@ -16,3 +16,25 @@ enum ShelfLayout {
         return CGRect(x: x, y: visible.maxY - 51, width: w, height: 46)
     }
 }
+
+// On displays without a notch the app menus determine where overflow starts.
+// Probe only while folding. A hidden divider means we overshot the limit.
+struct FoldSearch {
+    private var low = ShelfLayout.expanded
+    private var high: CGFloat
+    private(set) var length: CGFloat
+
+    init?(rightEdge: CGFloat, screen: CGRect, padding: CGFloat) {
+        guard let maximum = ShelfLayout.length(rightEdge: rightEdge, leftLimit: screen.minX, padding: padding) else { return nil }
+        high = maximum + 1
+        length = ShelfLayout.length(rightEdge: rightEdge, leftLimit: screen.midX, padding: padding)
+            ?? floor((low + high) / 2)
+    }
+
+    mutating func advance(visible: Bool) -> Bool {
+        if visible { low = length } else { high = length }
+        guard high - low > 1 else { return false }
+        length = floor((low + high) / 2)
+        return true
+    }
+}

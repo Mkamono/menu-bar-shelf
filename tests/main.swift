@@ -64,3 +64,20 @@ let twins = MenuBarItem.numbered([item("same", x: 920), item("same", x: 952)])
 precondition(twins[0].key != twins[1].key)
 let both = MenuBarSnapshot(visible:twins, hidden:[twins[0]], overflow:overflow)
 precondition(both.shelfItems(boundary:1100).count == 2)
+
+for origin in [-3840, 0, 1920] {
+    let display = CGRect(x: origin, y: 0, width: 3840, height: 2160)
+    for target in [1100, 2780, 3240] {
+        var search = FoldSearch(rightEdge: display.maxX - 300, screen: display, padding: 16)!
+        var attempts = 1
+        while search.length != CGFloat(target) {
+            precondition(search.advance(visible: search.length < CGFloat(target)))
+            attempts += 1
+            precondition(attempts <= 16)
+        }
+    }
+    var impossible = FoldSearch(rightEdge: display.maxX - 300, screen: display, padding: 16)!
+    var count = 0
+    while impossible.advance(visible: true) { count += 1; precondition(count < 16) }
+}
+print("Notchless fold search passed")
