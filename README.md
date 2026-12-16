@@ -2,6 +2,8 @@
 
 macOS のメニューバーで、境界「│」の左側に置いたアイコンを折りたたみ、独立した小さなバーから開きます。アプリごとの表示許可は変更しません。
 
+<img src="docs/preview.png" width="760" alt="境界の左に並べた4つのアイコンを折りたたみ、Shelfにポインタを重ねて別バーから開く操作図">
+
 ## 導入
 
 Apple Silicon・macOS 27 以降向けです。ノッチ付きの内蔵ディスプレイで検証しています。Releases の ZIP を展開して Menu Bar Shelf.app を /Applications に置くか、[mise.example.toml](mise.example.toml) を mise の設定に組み込んで mise bootstrap を実行してください。LaunchAgent を設定するとログイン時に起動します。
