@@ -221,7 +221,7 @@ final class MenuBarShelf: NSObject, NSApplicationDelegate {
                 let scale = CGAffineTransform(scaleX: CGFloat(capture.width) / width, y: CGFloat(capture.height) / height)
                 for item in result.visible where !(item.owner?.hasPrefix("com.apple.") ?? true) {
                     let rect = item.frame.intersection(area)
-                    guard !rect.isNull, rect.width <= 160 else { continue }
+                    guard !rect.isEmpty else { continue }
                     let pixels = rect.offsetBy(dx: -area.minX, dy: -area.minY).applying(scale)
                     if let icon = glyphs.image(in: pixels) {
                         cache[item.key] = NSImage(cgImage: icon, size: rect.size)
@@ -252,12 +252,8 @@ final class MenuBarShelf: NSObject, NSApplicationDelegate {
             return
         }
         let padding = win.frame.width - divider.length
-        let notch = screen.auxiliaryTopRightArea
-        var search = FoldSearch(rightEdge: win.frame.maxX, screen: screen.frame, padding: padding)
-        let initial = notch.map {
-            ShelfLayout.length(rightEdge: win.frame.maxX, leftLimit: $0.minX, padding: padding)
-        } ?? search?.length
-        guard let length = initial else {
+        guard var search = FoldSearch(rightEdge: win.frame.maxX, screen: screen.frame, padding: padding,
+                                      notchEdge: screen.auxiliaryTopRightArea?.minX) else {
             hint("空きが足りません。⌘ドラッグで境界と Shelf を右に移動してください")
             return
         }
@@ -267,10 +263,11 @@ final class MenuBarShelf: NSObject, NSApplicationDelegate {
         for (index, item) in before.visible.enumerated() { order[item.key] = index }
         folded = true
         updateButtons()
-        var candidate = length
-        for attempt in 0..<16 {
-            divider.length = candidate
-            try? await Task.sleep(for: .milliseconds(attempt == 0 ? 650 : 250))
+        var settling = Duration.milliseconds(650)
+        while true {
+            divider.length = search.length
+            try? await Task.sleep(for: settling)
+            settling = .milliseconds(250)
             guard generation == g else { return }
             let visible = win.occlusionState.contains(.visible) && anchor.occlusionState.contains(.visible)
             if visible {
@@ -278,7 +275,7 @@ final class MenuBarShelf: NSObject, NSApplicationDelegate {
                 guard generation == g else { return }
                 let edge = display(screen).minX + win.frame.minX - screen.frame.minX
                 if let overflow = snapshot.overflow,
-                   notch != nil || !snapshot.visible.contains(where: {
+                   !snapshot.visible.contains(where: {
                        $0.frame.midX > overflow.frame.maxX && $0.frame.midX < edge
                    }) {
                     lastEdge = win.frame.maxX
@@ -286,14 +283,7 @@ final class MenuBarShelf: NSObject, NSApplicationDelegate {
                     return
                 }
             }
-            if notch != nil {
-                guard !visible && attempt == 0 else { break }
-                candidate = max(ShelfLayout.expanded, length - 5)
-            } else {
-                guard var next = search, next.advance(visible: visible) else { break }
-                search = next
-                candidate = next.length
-            }
+            guard search.advance(visible: visible) else { break }
         }
         expand()
         hint("折りたためませんでした。⌘ドラッグで「│」の左に項目を置いてください")

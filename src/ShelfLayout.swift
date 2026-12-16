@@ -17,18 +17,21 @@ enum ShelfLayout {
     }
 }
 
-// On displays without a notch the app menus determine where overflow starts.
-// Probe only while folding. A hidden divider means we overshot the limit.
+// A notch gives a known left edge. Otherwise start near the middle to
+// leave room for app menus. A hidden divider means we overshot the limit.
 struct FoldSearch {
     private var low = ShelfLayout.expanded
     private var high: CGFloat
     private(set) var length: CGFloat
 
-    init?(rightEdge: CGFloat, screen: CGRect, padding: CGFloat) {
-        guard let maximum = ShelfLayout.length(rightEdge: rightEdge, leftLimit: screen.minX, padding: padding) else { return nil }
+    init?(rightEdge: CGFloat, screen: CGRect, padding: CGFloat, notchEdge: CGFloat? = nil) {
+        guard let maximum = ShelfLayout.length(rightEdge: rightEdge, leftLimit: notchEdge ?? screen.minX, padding: padding) else { return nil }
         high = maximum + 1
-        length = ShelfLayout.length(rightEdge: rightEdge, leftLimit: screen.midX, padding: padding)
-            ?? floor((low + high) / 2)
+        length = maximum
+        if notchEdge == nil {
+            length = ShelfLayout.length(rightEdge: rightEdge, leftLimit: screen.midX, padding: padding)
+                ?? floor((low + high) / 2)
+        }
     }
 
     mutating func advance(visible: Bool) -> Bool {

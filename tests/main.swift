@@ -81,3 +81,13 @@ for origin in [-3840, 0, 1920] {
     while impossible.advance(visible: true) { count += 1; precondition(count < 16) }
 }
 print("Notchless fold search passed")
+
+let notched = CGRect(x: 0, y: 0, width: 1800, height: 1100)
+var probe = FoldSearch(rightEdge: 1700, screen: notched, padding: 16, notchEdge: 960)!
+precondition(probe.length == 675)
+while probe.length != 640 {
+    precondition(probe.advance(visible: probe.length < 640))
+    precondition(probe.length <= 675)
+}
+precondition(FoldSearch(rightEdge: 1010, screen: notched, padding: 16, notchEdge: 960) == nil)
+print("Notch boundary and recovery passed")
