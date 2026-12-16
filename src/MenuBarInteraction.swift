@@ -1,6 +1,6 @@
 struct MenuBarInteraction {
-    enum Mode { case closed, hover, pinned }
-    enum Change: Equatable { case open, close, pin }
+    enum Mode { case closed, hover, hint }
+    enum Change: Equatable { case open, close }
 
     private(set) var mode: Mode = .closed
     private var enteredAt: Double?
@@ -35,28 +35,14 @@ struct MenuBarInteraction {
             } else if leftAt == nil {
                 leftAt = now
             }
-        case .pinned:
+        case .hint:
             break
         }
         return nil
     }
 
-    mutating func click(at now: Double) -> Change {
-        switch mode {
-        case .closed:
-            pin()
-            return .open
-        case .hover:
-            pin()
-            return .pin
-        case .pinned:
-            dismiss(at: now)
-            return .close
-        }
-    }
-
-    mutating func pin() {
-        mode = .pinned
+    mutating func showHint() {
+        mode = .hint
         enteredAt = nil
         leftAt = nil
     }

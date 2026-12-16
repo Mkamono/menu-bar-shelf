@@ -51,14 +51,15 @@ precondition(move(1.8) == nil)
 precondition(move(2, over: false) == nil)
 precondition(move(2.1) == nil)
 precondition(move(2.3) == .open)
-precondition(bar.click(at: 2.4) == .pin)
+bar.showHint()
 precondition(move(4, over: false) == nil)
-precondition(bar.click(at: 4.1) == .close)
+bar.dismiss(at: 4.1)
+precondition(bar.mode == .closed)
 bar.handOff(at: 5)
 precondition(move(5.1, over: false) == nil)
 precondition(move(5.2) == nil)
 precondition(move(5.6) == nil)
-print("Hover, drag, pinning, dismissal and handoff passed")
+print("Hover, drag, hints, dismissal and handoff passed")
 
 let twins = MenuBarItem.numbered([item("same", x: 920), item("same", x: 952)])
 precondition(twins[0].key != twins[1].key)
@@ -110,7 +111,7 @@ for length in [limit + 1, 983, 1015, 1420] {
 }
 print("Single and split spacers passed")
 
-// A fold must leave more room than the expanded chevron already occupies.
+// A fold must leave more room than the boundary marker already occupies.
 let minimumEdge = ShelfLayout.expanded + 16 + 49
 precondition(ShelfLayout.length(rightEdge: minimumEdge, leftLimit: 0, padding: 16) == nil)
 precondition(ShelfLayout.length(rightEdge: minimumEdge + 1, leftLimit: 0, padding: 16) == ShelfLayout.expanded + 1)
