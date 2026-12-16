@@ -11,14 +11,18 @@ enum ShelfLayout {
     }
 
     // MenuBarAgent can drop a single item wider than half the display
-    // while its NSWindow still reports visible. Share excess space with the trigger.
+    // while its NSWindow still reports visible. Keep the trigger square.
     static func dividerLimit(screen: CGRect, padding: CGFloat) -> CGFloat {
         max(expanded, floor(screen.width / 2 - max(0, padding)))
     }
 
-    static func triggerFrame(_ frame: CGRect) -> CGRect {
-        // The symbol stays centered when the button shares the spacer width.
-        frame.insetBy(dx: max(0, (frame.width - frame.height) / 2), dy: 0)
+    static func spacers(length: CGFloat, limit: CGFloat, padding: CGFloat) -> (divider: CGFloat, extra: CGFloat?) {
+        guard length > limit else { return (length, nil) }
+        // Each status item adds its own padding. Split the content evenly
+        // so even a small excess never produces a zero-width item.
+        let content = length - max(0, padding)
+        let first = ceil(content / 2)
+        return (first, content - first)
     }
 
     static func panelFrame(width: CGFloat, anchor: CGRect, visible: CGRect) -> CGRect {

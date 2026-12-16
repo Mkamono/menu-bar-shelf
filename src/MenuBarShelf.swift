@@ -6,6 +6,7 @@ import ScreenCaptureKit
 final class MenuBarShelf: NSObject, NSApplicationDelegate {
     private let trigger = NSStatusBar.system.statusItem(withLength: NSStatusItem.squareLength)
     private let divider = NSStatusBar.system.statusItem(withLength: ShelfLayout.expanded)
+    private let spacer = NSStatusBar.system.statusItem(withLength: ShelfLayout.expanded)
     private let panel = ShelfPanel()
     private let check = CommandLine.arguments.contains("--check")
     private var cache = [String: NSImage]()
@@ -44,6 +45,9 @@ final class MenuBarShelf: NSObject, NSApplicationDelegate {
         }
         trigger.autosaveName = "PreviewTrigger"
         divider.autosaveName = "ShelfBoundary"
+        spacer.autosaveName = "ShelfSpacer"
+        spacer.isVisible = false
+        spacer.button?.setAccessibilityLabel("補助スペーサー")
         trigger.button?.target = self
         trigger.button?.action = #selector(press)
         trigger.button?.sendAction(on: [.leftMouseUp, .rightMouseUp])
@@ -139,7 +143,7 @@ final class MenuBarShelf: NSObject, NSApplicationDelegate {
         }
         layoutChangedAt = nil
         let point = NSEvent.mouseLocation
-        let over = win.occlusionState.contains(.visible) && ShelfLayout.triggerFrame(win.frame).insetBy(dx: 0, dy: -6).contains(point)
+        let over = win.occlusionState.contains(.visible) && win.frame.insetBy(dx: 0, dy: -6).contains(point)
         switch interaction.pointer(onTrigger: over, inPanel: panel.contains(point), buttonDown: down, now: now) {
         case .open: show()
         case .close: dismiss()
@@ -162,7 +166,7 @@ final class MenuBarShelf: NSObject, NSApplicationDelegate {
         lastEdge = nil
         layoutChangedAt = nil
         divider.length = ShelfLayout.expanded
-        trigger.length = NSStatusItem.squareLength
+        spacer.isVisible = false
         updateButtons()
     }
 
@@ -252,6 +256,13 @@ final class MenuBarShelf: NSObject, NSApplicationDelegate {
             hint("⌘ドラッグで「│」を Shelf ボタンのすぐ左に置いてください")
             return
         }
+        // The placement marker may still be visible after the user moved it.
+        if spacer.isVisible {
+            spacer.isVisible = false
+            let placement = generation
+            try? await Task.sleep(for: .milliseconds(250))
+            guard generation == placement else { return }
+        }
         let padding = win.frame.width - divider.length
         guard var search = FoldSearch(rightEdge: win.frame.maxX, screen: screen.frame, padding: padding,
                                       notchEdge: screen.auxiliaryTopRightArea?.minX) else {
@@ -265,15 +276,27 @@ final class MenuBarShelf: NSObject, NSApplicationDelegate {
         folded = true
         updateButtons()
         let limit = ShelfLayout.dividerLimit(screen: screen.frame, padding: padding)
-        let triggerWidth = anchor.frame.width - padding
         var settling = Duration.milliseconds(650)
         while true {
-            let extra = max(0, search.length - limit)
-            trigger.length = extra > 0 ? triggerWidth + extra : NSStatusItem.squareLength
-            divider.length = min(limit, search.length)
+            let widths = ShelfLayout.spacers(length: search.length, limit: limit, padding: padding)
+            if let extra = widths.extra {
+                spacer.button?.title = ""
+                spacer.length = extra
+            }
+            spacer.isVisible = widths.extra != nil
+            divider.length = widths.divider
             try? await Task.sleep(for: settling)
             settling = .milliseconds(250)
             guard generation == g else { return }
+            if widths.extra != nil, let second = spacer.button?.window,
+               second.frame.maxX <= win.frame.minX || second.frame.minX >= anchor.frame.maxX {
+                expand()
+                spacer.length = NSStatusItem.squareLength
+                spacer.button?.title = "＋"
+                spacer.isVisible = true
+                hint("⌘ドラッグで「＋」を「│」のすぐ右に置き、もう一度折りたたんでください")
+                return
+            }
             // A displaced spacer can keep its old origin even after disappearing.
             let visible = win.occlusionState.contains(.visible) && anchor.occlusionState.contains(.visible)
                 && win.frame.maxX <= anchor.frame.minX + 1

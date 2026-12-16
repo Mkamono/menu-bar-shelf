@@ -100,5 +100,12 @@ precondition(externalSearch.advance(visible: true, remaining: 71))
 precondition(externalSearch.length - limit == 71)
 precondition(externalSearch.advance(visible: false))
 precondition(externalSearch.length > limit && externalSearch.length < limit + 71)
-let hit = ShelfLayout.triggerFrame(CGRect(x: 1463, y: 1046, width: 109, height: 38))
-precondition(hit.midX == 1517.5 && hit.width == 38 && !hit.contains(CGPoint(x:1470, y:1050)))
+let single = ShelfLayout.spacers(length: limit, limit: limit, padding: 16)
+precondition(single.divider == limit && single.extra == nil)
+for length in [limit + 1, 983, 1015, 1420] {
+    let split = ShelfLayout.spacers(length: length, limit: limit, padding: 16)
+    guard let extra = split.extra else { fatalError("Missing second spacer") }
+    precondition(split.divider <= limit && extra <= limit && extra > 0)
+    precondition(split.divider + extra + 16 == length)
+}
+print("Single and split spacers passed")
