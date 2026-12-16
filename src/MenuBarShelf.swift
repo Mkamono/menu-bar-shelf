@@ -10,6 +10,7 @@ final class MenuBarShelf: NSObject, NSApplicationDelegate {
     private let check = CommandLine.arguments.contains("--check")
     private var cache = [String: NSImage]()
     private var order = [String: Int]()
+    private var waitingForDesktop = false
     private var folded = false
     private var adjusting = false
     private var generation = 0
@@ -121,6 +122,13 @@ final class MenuBarShelf: NSObject, NSApplicationDelegate {
     // No AX scans, screenshots or process enumeration on the idle path.
     private func tick() {
         guard !adjusting, let win = trigger.button?.window else { return }
+        if waitingForDesktop {
+            guard let front = NSWorkspace.shared.frontmostApplication,
+                  front.bundleIdentifier != "com.apple.loginwindow" else { return }
+            waitingForDesktop = false
+            screenChanged()
+            return
+        }
         let down = NSEvent.pressedMouseButtons != 0
         if folded, let boundary = divider.button?.window, let lastEdge,
            abs(boundary.frame.maxX - lastEdge) > 1, !down, !panel.isVisible {
@@ -147,6 +155,7 @@ final class MenuBarShelf: NSObject, NSApplicationDelegate {
 
     private func expand() {
         dismiss()
+        waitingForDesktop = false
         folded = false
         cache.removeAll()
         order.removeAll()
@@ -195,8 +204,16 @@ final class MenuBarShelf: NSObject, NSApplicationDelegate {
         let task = Task.detached {
             MenuBarItem.snapshot(in: area, excluding: pid, display: bounds, includeExtras: includeExtras && !saveIcons)
         }
-        let capture = saveIcons && CGPreflightScreenCaptureAccess()
-            ? try? await SCScreenshotManager.captureImage(in: area) : nil
+        // A locked or changing display can return neither image nor error.
+        // The imported async overload traps in that case.
+        var capture: CGImage?
+        if saveIcons && CGPreflightScreenCaptureAccess() {
+            capture = await withCheckedContinuation { continuation in
+                SCScreenshotManager.captureImage(in: area) { image, _ in
+                    continuation.resume(returning: image)
+                }
+            }
+        }
         let result = await task.value
         if saveIcons {
             cache.removeAll()
@@ -217,6 +234,10 @@ final class MenuBarShelf: NSObject, NSApplicationDelegate {
 
     private func fold() async {
         guard !adjusting, !folded else { return }
+        if NSWorkspace.shared.frontmostApplication?.bundleIdentifier == "com.apple.loginwindow" {
+            waitingForDesktop = true
+            return
+        }
         adjusting = true
         defer { adjusting = false }
         dismiss()
