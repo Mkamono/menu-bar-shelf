@@ -91,3 +91,14 @@ while probe.length != 640 {
 }
 precondition(FoldSearch(rightEdge: 1010, screen: notched, padding: 16, notchEdge: 960) == nil)
 print("Notch boundary and recovery passed")
+
+let external = CGRect(x: 0, y: 0, width: 1920, height: 1080)
+let limit = ShelfLayout.dividerLimit(screen: external, padding: 16)
+var externalSearch = FoldSearch(rightEdge: 1485, screen: external, padding: 16)!
+precondition(externalSearch.length == limit && limit == 944)
+precondition(externalSearch.advance(visible: true, remaining: 71))
+precondition(externalSearch.length - limit == 71)
+precondition(externalSearch.advance(visible: false))
+precondition(externalSearch.length > limit && externalSearch.length < limit + 71)
+let hit = ShelfLayout.triggerFrame(CGRect(x: 1463, y: 1046, width: 109, height: 38))
+precondition(hit.midX == 1517.5 && hit.width == 38 && !hit.contains(CGPoint(x:1470, y:1050)))

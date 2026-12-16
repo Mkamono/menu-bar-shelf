@@ -10,6 +10,17 @@ enum ShelfLayout {
         return length > expanded ? length : nil
     }
 
+    // MenuBarAgent can drop a single item wider than half the display
+    // while its NSWindow still reports visible. Share excess space with the trigger.
+    static func dividerLimit(screen: CGRect, padding: CGFloat) -> CGFloat {
+        max(expanded, floor(screen.width / 2 - max(0, padding)))
+    }
+
+    static func triggerFrame(_ frame: CGRect) -> CGRect {
+        // The symbol stays centered when the button shares the spacer width.
+        frame.insetBy(dx: max(0, (frame.width - frame.height) / 2), dy: 0)
+    }
+
     static func panelFrame(width: CGFloat, anchor: CGRect, visible: CGRect) -> CGRect {
         let w = min(width, visible.width - 16)
         let x = max(visible.minX + 8, min(anchor.midX - w / 2, visible.maxX - w - 8))
@@ -29,15 +40,18 @@ struct FoldSearch {
         high = maximum + 1
         length = maximum
         if notchEdge == nil {
-            length = ShelfLayout.length(rightEdge: rightEdge, leftLimit: screen.midX, padding: padding)
-                ?? floor((low + high) / 2)
+            length = min(maximum, ShelfLayout.dividerLimit(screen: screen, padding: padding))
         }
     }
 
-    mutating func advance(visible: Bool) -> Bool {
+    mutating func advance(visible: Bool, remaining: CGFloat? = nil) -> Bool {
         if visible { low = length } else { high = length }
         guard high - low > 1 else { return false }
-        length = floor((low + high) / 2)
+        if visible, let remaining, remaining > 0 {
+            length = min(high - 1, low + ceil(remaining))
+        } else {
+            length = floor((low + high) / 2)
+        }
         return true
     }
 }

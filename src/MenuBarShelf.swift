@@ -139,7 +139,7 @@ final class MenuBarShelf: NSObject, NSApplicationDelegate {
         }
         layoutChangedAt = nil
         let point = NSEvent.mouseLocation
-        let over = win.occlusionState.contains(.visible) && win.frame.insetBy(dx: 0, dy: -6).contains(point)
+        let over = win.occlusionState.contains(.visible) && ShelfLayout.triggerFrame(win.frame).insetBy(dx: 0, dy: -6).contains(point)
         switch interaction.pointer(onTrigger: over, inPanel: panel.contains(point), buttonDown: down, now: now) {
         case .open: show()
         case .close: dismiss()
@@ -162,6 +162,7 @@ final class MenuBarShelf: NSObject, NSApplicationDelegate {
         lastEdge = nil
         layoutChangedAt = nil
         divider.length = ShelfLayout.expanded
+        trigger.length = NSStatusItem.squareLength
         updateButtons()
     }
 
@@ -263,27 +264,37 @@ final class MenuBarShelf: NSObject, NSApplicationDelegate {
         for (index, item) in before.visible.enumerated() { order[item.key] = index }
         folded = true
         updateButtons()
+        let limit = ShelfLayout.dividerLimit(screen: screen.frame, padding: padding)
+        let triggerWidth = anchor.frame.width - padding
         var settling = Duration.milliseconds(650)
         while true {
-            divider.length = search.length
+            let extra = max(0, search.length - limit)
+            trigger.length = extra > 0 ? triggerWidth + extra : NSStatusItem.squareLength
+            divider.length = min(limit, search.length)
             try? await Task.sleep(for: settling)
             settling = .milliseconds(250)
             guard generation == g else { return }
+            // A displaced spacer can keep its old origin even after disappearing.
             let visible = win.occlusionState.contains(.visible) && anchor.occlusionState.contains(.visible)
+                && win.frame.maxX <= anchor.frame.minX + 1
+            var remaining: CGFloat?
             if visible {
                 let snapshot = await scan(screen, includeExtras: false)
                 guard generation == g else { return }
                 let edge = display(screen).minX + win.frame.minX - screen.frame.minX
-                if let overflow = snapshot.overflow,
-                   !snapshot.visible.contains(where: {
-                       $0.frame.midX > overflow.frame.maxX && $0.frame.midX < edge
-                   }) {
-                    lastEdge = win.frame.maxX
-                    UserDefaults.standard.set(true, forKey: "ShelfFolded")
-                    return
+                if let overflow = snapshot.overflow {
+                    let gap = edge - overflow.frame.maxX
+                    if gap >= 0 && !snapshot.visible.contains(where: {
+                        $0.frame.midX > overflow.frame.maxX && $0.frame.midX < edge
+                    }) {
+                        lastEdge = win.frame.maxX
+                        UserDefaults.standard.set(true, forKey: "ShelfFolded")
+                        return
+                    }
+                    remaining = gap
                 }
             }
-            guard search.advance(visible: visible) else { break }
+            guard search.advance(visible: visible, remaining: remaining) else { break }
         }
         expand()
         hint("折りたためませんでした。⌘ドラッグで「│」の左に項目を置いてください")
