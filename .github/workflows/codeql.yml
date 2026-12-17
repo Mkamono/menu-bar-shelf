@@ -2,9 +2,15 @@ name: CodeQL
 on:
   push:
     branches: [main]
+    paths-ignore: &docs ['*.md', 'docs/**']
   pull_request:
+    paths-ignore: *docs
   schedule:
     - cron: '23 18 * * 3'
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.event_name }}-${{ github.ref }}
+  cancel-in-progress: ${{ github.event_name == 'push' || github.event_name == 'pull_request' }}
 
 permissions:
   contents: read
